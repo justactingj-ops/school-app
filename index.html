@@ -80,7 +80,7 @@ async function resolveRole(u){
   return{role:r,rulesPending:denied&&r==='parent'}
 }
 auth.onAuthStateChanged(async u=>{
-  unsub.forEach(f=>f());unsub=[];U=u;P=null;rep.data=null;hist.data=null;sms.sel=new Set();smsQ=[];smsH.data=null;dayDocs=[];adate=today();students=[];attAll=[];logs=[];ready=false;view='home';role=null;rulesPending=false;
+  unsub.forEach(f=>f());unsub=[];U=u;P=null;rep.data=null;hist.data=null;sms.sel=new Set();smsQ=[];smsH.data=null;dayDocs=[];adate=today();hwList=[];ntList=[];hwD=null;ntD=null;students=[];attAll=[];logs=[];ready=false;view='home';role=null;rulesPending=false;
   if(!u){roleBusy=false;render();return}
   roleBusy=true;render();
   let r=null;try{r=await resolveRole(u)}catch(e){err(e)}
@@ -96,6 +96,8 @@ auth.onAuthStateChanged(async u=>{
     unsub.push(sc().collection('students').onSnapshot(s=>{students=s.docs.map(d=>({id:d.id,...d.data()}));soft()},err));
     unsub.push(sc().collection('attendance').where('date','==',D).onSnapshot(s=>{attAll=s.docs.map(d=>d.data());soft()},err));
     unsub.push(sc().collection('smsLogs').where(FP,'>=',D+'_').where(FP,'<',D+'_\uf8ff').onSnapshot(s=>{logs=s.docs.map(d=>({id:d.id,...d.data()}));soft()},()=>{}));
+    unsub.push(sc().collection('homework').orderBy('createdAt','desc').limit(100).onSnapshot(s=>{hwList=s.docs.map(d=>({id:d.id,...d.data()}));soft()},()=>{}));
+    unsub.push(sc().collection('notices').orderBy('createdAt','desc').limit(100).onSnapshot(s=>{ntList=s.docs.map(d=>({id:d.id,...d.data()}));soft()},()=>{}));
   }else{ready=true}
   render();
 });
@@ -253,6 +255,47 @@ function confirmHist(id){const r=(smsH.data||[]).find(x=>x.id===id);sc().collect
 function confirmBtn(id){const l=logs.find(z=>z.id===today()+'_'+id);return l&&String(l.status).includes('खोला')&&!l.confirmedAt?'<button class="btn o" style="margin:8px 0 0;color:var(--tx)" onclick="confirmAbsent(\''+id+'\')">✓ मैंने SMS भेज दिया</button>':''}
 function confirmAbsent(id){sc().collection('smsLogs').doc(today()+'_'+id).update({status:'भेजा गया (टीचर की पुष्टि)',confirmedAt:Date.now()}).catch(err)}
 const fdt=t=>new Date(t).toLocaleString('hi-IN',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+let hwList=[],ntList=[],hwD=null,hwEid=null,ntD=null,ntEid=null,fhw='',fnt='';
+const SUBJ=['हिंदी','English','गणित','विज्ञान','सामाजिक विज्ञान','संस्कृत','कंप्यूटर','सामान्य ज्ञान','कला'];
+const classes=()=>[...new Set(students.map(x=>x.className))].sort();
+const okDate=d=>/^\d{4}-\d{2}-\d{2}$/.test(d||'');
+const hwBlank=()=>({className:fhw||'',subject:'',text:'',date:today(),due:''});
+function newHw(){hwEid=null;hwD=hwBlank();view='hwform';render();scrollTo(0,0)}
+function editHw(id){const x=hwList.find(z=>z.id===id);if(!x)return;hwEid=id;hwD=Object.assign(hwBlank(),x);view='hwform';render();scrollTo(0,0)}
+function setHw(k,v){if(hwD)hwD[k]=v}
+function setFhw(v){fhw=v;render()}
+function cancelHw(){hwD=null;hwEid=null;view='hw';render();scrollTo(0,0)}
+function saveHw(){
+  if(!hwD)return;
+  const d={className:hwD.className,subject:String(hwD.subject).trim(),text:String(hwD.text).trim(),date:hwD.date,due:hwD.due||''};
+  if(!d.className)return toast('कक्षा चुनें');
+  if(!d.subject)return toast('विषय लिखें');
+  if(!d.text)return toast('होमवर्क लिखें');
+  if(!okDate(d.date))return toast('होमवर्क की तारीख चुनें');
+  if(d.due&&!okDate(d.due))return toast('जमा करने की तारीख सही नहीं है');
+  if(d.due&&d.due<d.date)return toast('जमा करने की तारीख, होमवर्क की तारीख से पहले नहीं हो सकती');
+  const col=sc().collection('homework'),was=hwEid;
+  (was?col.doc(was).update(d):col.add(Object.assign(d,{createdAt:Date.now()}))).catch(err);
+  toast(was?'होमवर्क अपडेट हुआ':'होमवर्क सेव हो गया');hwD=null;hwEid=null;view='hw';render();scrollTo(0,0);
+}
+function delHw(id){if(confirm('यह होमवर्क हटाएँ?'))sc().collection('homework').doc(id).delete().catch(err)}
+const ntBlank=()=>({title:'',className:'',text:'',date:today()});
+function newNt(){ntEid=null;ntD=ntBlank();view='ntform';render();scrollTo(0,0)}
+function editNt(id){const x=ntList.find(z=>z.id===id);if(!x)return;ntEid=id;ntD=Object.assign(ntBlank(),x);view='ntform';render();scrollTo(0,0)}
+function setNt(k,v){if(ntD)ntD[k]=v}
+function setFnt(v){fnt=v;render()}
+function cancelNt(){ntD=null;ntEid=null;view='nt';render();scrollTo(0,0)}
+function saveNt(){
+  if(!ntD)return;
+  const d={title:String(ntD.title).trim(),className:ntD.className||'',text:String(ntD.text).trim(),date:ntD.date};
+  if(!d.title)return toast('नोटिस का शीर्षक लिखें');
+  if(!d.text)return toast('नोटिस लिखें');
+  if(!okDate(d.date))return toast('तारीख चुनें');
+  const col=sc().collection('notices'),was=ntEid;
+  (was?col.doc(was).update(d):col.add(Object.assign(d,{createdAt:Date.now()}))).catch(err);
+  toast(was?'नोटिस अपडेट हुआ':'नोटिस सेव हो गया');ntD=null;ntEid=null;view='nt';render();scrollTo(0,0);
+}
+function delNt(id){if(confirm('यह नोटिस हटाएँ?'))sc().collection('notices').doc(id).delete().catch(err)}
 function matchQ(s){const t=q.trim().toLowerCase();if(!t)return true;return [s.name,s.fatherName,s.className,s.roll,s.admissionNo,s.phone].some(v=>String(v==null?'':v).toLowerCase().includes(t))}
 function listHTML(){
   const L=students.filter(s=>(!fcls||s.className===fcls)&&matchQ(s)).sort((x,y)=>String(x.className).localeCompare(String(y.className))||x.roll-y.roll);
@@ -303,7 +346,7 @@ function render(){
   let h='';
   if(view==='home'){
     let p=0,ab=0;attAll.forEach(x=>Object.values(x.records).forEach(v=>v==='A'?ab++:p++));
-    h=shell('टीचर्स रजिस्टर','<h3 style="margin:4px 0 12px">स्वागत, '+esc(P.teacherName)+'<div class="mu">'+esc(P.schoolName)+'</div></h3><div class="grid"><button class="tile" style="background:#1746d1" onclick="go(\'students\')"><b>👨‍🎓</b>Students (Register)</button><button class="tile" style="background:#7c3aed" onclick="go(\'att\')"><b>✅</b>Parents (Attendance)</button><button class="tile" style="background:#059669" onclick="go(\'reports\')"><b>📊</b>Reports (रिपोर्ट)</button><button class="tile" style="background:#d97706" onclick="go(\'alerts\')"><b>🔔</b>Parents Alerts</button><button class="tile" style="background:#db2777;grid-column:1/-1" onclick="go(\'sms\')"><b>💬</b>SMS संदेश (अभिभावकों को)</button></div><div class="card" style="margin-top:12px"><b>आज का सारांश ('+today()+')</b><div style="margin-top:8px">✅ उपस्थित: '+p+'<br>❌ अनुपस्थित: '+ab+'<br>कुल: '+(p+ab)+'<br>कुल बच्चे दर्ज: '+students.length+'</div></div>');
+    h=shell('टीचर्स रजिस्टर','<h3 style="margin:4px 0 12px">स्वागत, '+esc(P.teacherName)+'<div class="mu">'+esc(P.schoolName)+'</div></h3><div class="grid"><button class="tile" style="background:#1746d1" onclick="go(\'students\')"><b>👨‍🎓</b>Students (Register)</button><button class="tile" style="background:#7c3aed" onclick="go(\'att\')"><b>✅</b>Parents (Attendance)</button><button class="tile" style="background:#059669" onclick="go(\'reports\')"><b>📊</b>Reports (रिपोर्ट)</button><button class="tile" style="background:#d97706" onclick="go(\'alerts\')"><b>🔔</b>Parents Alerts</button><button class="tile" style="background:#0ea5e9" onclick="go(\'hw\')"><b>📚</b>होमवर्क</button><button class="tile" style="background:#f59e0b" onclick="go(\'nt\')"><b>📢</b>नोटिस</button><button class="tile" style="background:#db2777;grid-column:1/-1" onclick="go(\'sms\')"><b>💬</b>SMS संदेश (अभिभावकों को)</button></div><div class="card" style="margin-top:12px"><b>आज का सारांश ('+today()+')</b><div style="margin-top:8px">✅ उपस्थित: '+p+'<br>❌ अनुपस्थित: '+ab+'<br>कुल: '+(p+ab)+'<br>कुल बच्चे दर्ज: '+students.length+'</div></div>');
   }else if(view==='students'){
     const cl=[...new Set(students.map(x=>x.className))].sort();
     h=shell('बच्चे ('+students.length+')','<div class="card"><input id="qs" type="search" placeholder="🔍 नाम, कक्षा, रोल, एडमिशन नंबर या फोन से खोजें" value="'+esc(q)+'" oninput="onQ(this.value)"><select onchange="onF(this.value)"><option value="">सभी कक्षाएँ</option>'+cl.map(c=>'<option'+(c===fcls?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select><button class="btn" onclick="addNew()">➕ नया बच्चा जोड़ें</button></div><div class="card" id="slist">'+listHTML()+'</div>');
@@ -347,6 +390,20 @@ function render(){
     let body='<div class="card mu">लोड हो रहा है…</div>';
     if(!smsH.busy&&smsH.data){body=smsH.data.length?smsH.data.map(x=>'<div class="card"><b>'+esc(x.name)+'</b> <span class="mu">• कक्षा '+esc(x.className)+'</span><div class="mu">'+esc(x.tpl)+' • '+esc(fdt(x.createdAt))+'</div><div style="margin:8px 0">SMS ऐप खुला: <b>हाँ'+(x.opens>1?' ('+x.opens+' बार)':'')+'</b><br>भेजना: '+(x.sentConfirmed?'<b style="color:var(--ok)">✓ टीचर ने पुष्टि की</b>':'<b>पुष्टि नहीं की गई</b>')+'</div><div class="mu" style="white-space:pre-wrap">'+esc(x.body)+'</div>'+(x.sentConfirmed?'':'<button class="btn o" style="color:var(--tx);margin-top:8px" onclick="confirmHist(\''+x.id+'\')">✓ मैंने भेज दिया</button>')+'</div>').join(''):'<div class="card mu">अभी कोई SMS रिकॉर्ड नहीं।</div>'}
     h=shell('SMS रिकॉर्ड','<div class="warn">यह रिकॉर्ड बताता है कि SMS ऐप कब खोला गया। "भेजा" तभी माना जाता है जब आप खुद पुष्टि करें। असली डिलीवरी की जाँच ऐप नहीं कर सकता।</div>'+body+'<button class="btn o" style="color:var(--tx)" onclick="go(\'sms\')">← SMS संदेश</button>');
+  }else if(view==='hw'){
+    const L=hwList.filter(x=>!fhw||x.className===fhw).sort((a,b)=>String(b.date).localeCompare(String(a.date))||(b.createdAt||0)-(a.createdAt||0));
+    h=shell('होमवर्क','<div class="card"><label>कक्षा</label><select onchange="setFhw(this.value)"><option value="">सभी कक्षाएँ</option>'+classes().map(c=>'<option'+(c===fhw?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select><button class="btn" onclick="newHw()">➕ नया होमवर्क</button></div>'+(L.length?L.map(x=>'<div class="card"><b>'+esc(x.subject)+'</b> <span class="mu">• कक्षा '+esc(x.className)+'</span><div style="white-space:pre-wrap;margin:8px 0">'+esc(x.text)+'</div><div class="mu">दिया: '+esc(ddmm(x.date))+(x.due?' • जमा करने की तारीख: '+esc(ddmm(x.due))+(x.due<today()?' (निकल चुकी)':''):'')+'</div><div style="display:flex;gap:8px;margin-top:10px"><button class="btn s" onclick="editHw(\''+x.id+'\')">✏️ बदलें</button><button class="btn s r" onclick="delHw(\''+x.id+'\')">🗑️ हटाएँ</button></div></div>').join(''):'<div class="card mu">अभी कोई होमवर्क नहीं।</div>'));
+  }else if(view==='hwform'){
+    if(!hwD)hwD=hwBlank();
+    const cl=[...new Set(classes().concat(hwD.className?[hwD.className]:[]))].sort();
+    h=shell(hwEid?'होमवर्क बदलें':'नया होमवर्क',(cl.length?'':'<div class="warn">पहले + दबाकर बच्चे जोड़ें, तभी कक्षा चुन पाएँगे।</div>')+'<div class="card"><label>कक्षा *</label><select onchange="setHw(\'className\',this.value)"><option value="">-- चुनें --</option>'+cl.map(c=>'<option'+(c===hwD.className?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select><label>विषय *</label><input list="subl" value="'+esc(hwD.subject)+'" oninput="setHw(\'subject\',this.value)"><datalist id="subl">'+SUBJ.map(x=>'<option value="'+esc(x)+'">').join('')+'</datalist><label>होमवर्क *</label><textarea rows="5" oninput="setHw(\'text\',this.value)">'+esc(hwD.text)+'</textarea><label>होमवर्क की तारीख</label><input type="date" value="'+esc(hwD.date)+'" onchange="setHw(\'date\',this.value)"><label>जमा करने की अंतिम तारीख (वैकल्पिक)</label><input type="date" value="'+esc(hwD.due)+'" onchange="setHw(\'due\',this.value)"></div><button class="btn" onclick="saveHw()">Save</button><button class="btn o" style="color:var(--tx)" onclick="cancelHw()">रद्द करें</button>');
+  }else if(view==='nt'){
+    const L=ntList.filter(x=>!fnt||x.className===fnt||!x.className).sort((a,b)=>String(b.date).localeCompare(String(a.date))||(b.createdAt||0)-(a.createdAt||0));
+    h=shell('नोटिस','<div class="card"><label>कक्षा (चुनी कक्षा और सबके नोटिस दिखेंगे)</label><select onchange="setFnt(this.value)"><option value="">सभी नोटिस</option>'+classes().map(c=>'<option'+(c===fnt?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select><button class="btn" onclick="newNt()">➕ नया नोटिस</button></div>'+(L.length?L.map(x=>'<div class="card"><b>'+esc(x.title)+'</b><div class="mu">'+(x.className?'कक्षा '+esc(x.className):'सभी कक्षाएँ')+' • '+esc(ddmm(x.date))+'</div><div style="white-space:pre-wrap;margin:8px 0">'+esc(x.text)+'</div><div style="display:flex;gap:8px"><button class="btn s" onclick="editNt(\''+x.id+'\')">✏️ बदलें</button><button class="btn s r" onclick="delNt(\''+x.id+'\')">🗑️ हटाएँ</button></div></div>').join(''):'<div class="card mu">अभी कोई नोटिस नहीं।</div>'));
+  }else if(view==='ntform'){
+    if(!ntD)ntD=ntBlank();
+    const cl=[...new Set(classes().concat(ntD.className?[ntD.className]:[]))].sort();
+    h=shell(ntEid?'नोटिस बदलें':'नया नोटिस','<div class="card"><label>शीर्षक *</label><input value="'+esc(ntD.title)+'" oninput="setNt(\'title\',this.value)"><label>किसके लिए</label><select onchange="setNt(\'className\',this.value)"><option value="">सभी कक्षाएँ</option>'+cl.map(c=>'<option'+(c===ntD.className?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select><label>नोटिस *</label><textarea rows="5" oninput="setNt(\'text\',this.value)">'+esc(ntD.text)+'</textarea><label>तारीख</label><input type="date" value="'+esc(ntD.date)+'" onchange="setNt(\'date\',this.value)"></div><button class="btn" onclick="saveNt()">Save</button><button class="btn o" style="color:var(--tx)" onclick="cancelNt()">रद्द करें</button>');
   }else if(view==='att'){
     const cl=[...new Set(students.map(s=>s.className))].sort();
     const list=students.filter(s=>s.className===cls).sort((x,y)=>x.roll-y.roll);
