@@ -62,24 +62,52 @@ function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';cl
 const err=e=>toast('त्रुटि: '+(e&&e.message?e.message:e));
 function soft(){const a=document.activeElement;if(a&&(a.tagName==='INPUT'||a.tagName==='SELECT'||a.tagName==='TEXTAREA'))return;render()}
 
-auth.onAuthStateChanged(u=>{
-  unsub.forEach(f=>f());unsub=[];U=u;P=null;rep.data=null;hist.data=null;sms.sel=new Set();smsQ=[];smsH.data=null;dayDocs=[];adate=today();students=[];attAll=[];logs=[];ready=false;view='home';
-  if(!u){render();return}
-  const D=today(),FP=firebase.firestore.FieldPath.documentId();
-  unsub.push(sc().onSnapshot(d=>{P=d.exists?d.data():{};ready=true;soft()},err));
-  unsub.push(sc().collection('students').onSnapshot(s=>{students=s.docs.map(d=>({id:d.id,...d.data()}));soft()},err));
-  unsub.push(sc().collection('attendance').where('date','==',D).onSnapshot(s=>{attAll=s.docs.map(d=>d.data());soft()},err));
-  unsub.push(sc().collection('smsLogs').where(FP,'>=',D+'_').where(FP,'<',D+'_\uf8ff').onSnapshot(s=>{logs=s.docs.map(d=>({id:d.id,...d.data()}));soft()},()=>{}));
+let role=null,roleBusy=false,loginMode=null,consentOk=false,lmode='choose',rulesPending=false;
+const ROLE_MSG={teacher:'यह अकाउंट अभिभावक का है। कृपया Parent Login से आएँ।',parent:'यह अकाउंट टीचर का है। कृपया Teacher Login से आएँ।'};
+function lsGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+async function resolveRole(u){
+  const uref=db.collection('users').doc(u.uid);
+  let r0=null,denied=false,netErr=false;
+  try{const d=await uref.get();if(d.exists)r0=d.data().role}catch(e){if(e&&e.code==='permission-denied')denied=true;else netErr=true}
+  if(r0){lsSet('role_'+u.uid,r0);return{role:r0}}
+  if(netErr){const c=lsGet('role_'+u.uid);if(c)return{role:c}}
+  let hasSchool=false;
+  try{const d=await db.collection('schools').doc(u.uid).get();hasSchool=d.exists&&!!(d.data()&&d.data().schoolName)}catch(e){}
+  const r=hasSchool?'teacher':(loginMode||lsGet('role_'+u.uid)||'teacher');
+  if(!hasSchool&&r==='parent'&&loginMode&&!consentOk){await auth.signOut();toast('नया अभिभावक अकाउंट बनाने के लिए सहमति का टिक लगाएँ');return null}
+  if(!denied&&!netErr){try{await uref.set({role:r,createdAt:Date.now()});lsSet('role_'+u.uid,r)}catch(e){if(e&&e.code==='permission-denied')denied=true}}
+  return{role:r,rulesPending:denied&&r==='parent'}
+}
+auth.onAuthStateChanged(async u=>{
+  unsub.forEach(f=>f());unsub=[];U=u;P=null;rep.data=null;hist.data=null;sms.sel=new Set();smsQ=[];smsH.data=null;dayDocs=[];adate=today();students=[];attAll=[];logs=[];ready=false;view='home';role=null;rulesPending=false;
+  if(!u){roleBusy=false;render();return}
+  roleBusy=true;render();
+  let r=null;try{r=await resolveRole(u)}catch(e){err(e)}
+  if(!auth.currentUser||auth.currentUser.uid!==u.uid)return;
+  roleBusy=false;
+  if(!r){loginMode=null;if(auth.currentUser)await auth.signOut();return}
+  role=r.role;rulesPending=!!r.rulesPending;
+  if(loginMode&&role!==loginMode){const m=ROLE_MSG[loginMode];loginMode=null;lmode='choose';await auth.signOut();toast(m);return}
+  loginMode=null;consentOk=false;
+  if(role==='teacher'){
+    const D=today(),FP=firebase.firestore.FieldPath.documentId();
+    unsub.push(sc().onSnapshot(d=>{P=d.exists?d.data():{};ready=true;soft()},err));
+    unsub.push(sc().collection('students').onSnapshot(s=>{students=s.docs.map(d=>({id:d.id,...d.data()}));soft()},err));
+    unsub.push(sc().collection('attendance').where('date','==',D).onSnapshot(s=>{attAll=s.docs.map(d=>d.data());soft()},err));
+    unsub.push(sc().collection('smsLogs').where(FP,'>=',D+'_').where(FP,'<',D+'_\uf8ff').onSnapshot(s=>{logs=s.docs.map(d=>({id:d.id,...d.data()}));soft()},()=>{}));
+  }else{ready=true}
   render();
 });
 
 function go(v){if(v==='add'){addNew();return}view=v;if(v!=='form'&&v!=='profile'){editId=null;draft=null}render();scrollTo(0,0)}
 function wrap(f){return f().catch(err)}
-function doLogin(){wrap(()=>auth.signInWithEmailAndPassword($('#le').value.trim(),$('#lpw').value))}
-function doCreate(){wrap(()=>auth.createUserWithEmailAndPassword($('#le').value.trim(),$('#lpw').value))}
-function doGoogle(){wrap(()=>auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()))}
+function chooseMode(m){lmode=m;render()}
+function doLogin(){loginMode=lmode;consentOk=false;wrap(()=>auth.signInWithEmailAndPassword($('#le').value.trim(),$('#lpw').value))}
+function doCreate(){if(lmode==='parent'&&!$('#cons').checked)return toast('सहमति का टिक लगाएँ');loginMode=lmode;consentOk=true;wrap(()=>auth.createUserWithEmailAndPassword($('#le').value.trim(),$('#lpw').value))}
+function doGoogle(){loginMode=lmode;consentOk=!!($('#cons')&&$('#cons').checked);wrap(()=>auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()))}
 function doReset(){const e=$('#le').value.trim();if(!e)return toast('पहले ईमेल लिखें');wrap(()=>auth.sendPasswordResetEmail(e).then(()=>toast('पासवर्ड रीसेट ईमेल भेज दिया गया')))}
-function logout(){auth.signOut()}
+function logout(){lmode='choose';auth.signOut()}
 function saveProfile(){
   const teacherName=$('#pn').value.trim(),schoolName=$('#ps').value.trim(),phone=$('#pp').value.trim();
   if(!teacherName||!schoolName)return toast('नाम और स्कूल का नाम भरें');
@@ -256,9 +284,20 @@ function shell(t,body){
   const n=(v,i,l)=>'<button class="'+(view===v?'on':'')+'" onclick="go(\''+v+'\')"><span>'+i+'</span>'+l+'</button>';
   return '<header>'+t+'</header><main>'+body+'</main><nav>'+n('home','🏠','Home')+n('att','✅','Attendance')+'<button class="plus" onclick="addNew()">+</button>'+n('alerts','🔔','Parents')+n('settings','⚙️','Settings')+'</nav>';
 }
+function loginHTML(){
+  const logo='<div style="text-align:center;font-size:64px">🎓</div><h2 style="text-align:center;margin:0 0 4px">टीचर्स रजिस्टर</h2>';
+  if(lmode==='choose')return '<main style="padding-top:36px">'+logo+'<p class="mu" style="text-align:center">आप कौन हैं?</p><button class="tile" style="background:#1746d1;width:100%;margin-bottom:12px;padding:26px 8px" onclick="chooseMode(\'teacher\')"><b>👩‍🏫</b>Teacher Login</button><button class="tile" style="background:#7c3aed;width:100%;margin-bottom:12px;padding:26px 8px" onclick="chooseMode(\'parent\')"><b>👪</b>Parent Login</button><p class="mu" style="text-align:center">टीचर बच्चों का रिकॉर्ड भरते हैं। अभिभावक सिर्फ़ अपने बच्चे की जानकारी देखते हैं।</p></main>';
+  const par=lmode==='parent';
+  return '<main style="padding-top:36px">'+logo+'<p class="mu" style="text-align:center">'+(par?'Parent Login':'Teacher Login')+'</p><div class="card"><button class="btn o" style="color:var(--tx)" onclick="doGoogle()">Sign in with Google</button><div class="mu" style="text-align:center;margin:6px">— या —</div><label>ईमेल</label><input id="le" type="email" autocomplete="email"><label>पासवर्ड (कम से कम 6 अक्षर)</label><input id="lpw" type="password" autocomplete="current-password">'+(par?'<div style="display:flex;gap:10px;align-items:flex-start;margin:6px 0 12px"><input id="cons" type="checkbox" style="width:22px;height:22px;flex:none;margin:0;padding:0"><span class="mu">मैं इस ऐप में अपने बच्चे की स्कूल संबंधी जानकारी देखने की सहमति देता/देती हूँ। (नया अकाउंट बनाने के लिए ज़रूरी)</span></div>':'')+'<button class="btn" onclick="doLogin()">Login</button><button class="btn g" onclick="doCreate()">नया अकाउंट बनाएँ</button><button class="btn o" style="color:var(--tx)" onclick="doReset()">Forgot Password?</button></div><button class="btn o" style="color:var(--tx)" onclick="chooseMode(\'choose\')">← वापस</button></main>';
+}
+function parentShell(){
+  return '<header>अभिभावक</header><main><div class="card"><b>👪 स्वागत</b><div class="mu">'+esc(U.email||'')+'</div></div>'+(rulesPending?'<div class="warn"><b>अभी यह सुविधा तैयार नहीं है।</b> स्कूल की ओर से सुरक्षा नियम अपडेट होने बाकी हैं। कृपया बाद में फिर कोशिश करें।</div>':'')+'<div class="card">अभी आपके अकाउंट से कोई बच्चा जुड़ा नहीं है। टीचर से मिले कोड से बच्चे को जोड़ने की सुविधा अगले चरण में आएगी।</div><button class="btn g" onclick="logout()">Logout</button></main>';
+}
 function render(){
   const a=$('#app');
-  if(!U){a.innerHTML='<main style="padding-top:36px"><div style="text-align:center;font-size:64px">🎓</div><h2 style="text-align:center;margin:0 0 4px">टीचर्स रजिस्टर</h2><p class="mu" style="text-align:center">Teacher Login</p><div class="card"><button class="btn o" onclick="doGoogle()">Sign in with Google</button><div class="mu" style="text-align:center;margin:6px">— या —</div><label>ईमेल</label><input id="le" type="email" autocomplete="email"><label>पासवर्ड (कम से कम 6 अक्षर)</label><input id="lpw" type="password" autocomplete="current-password"><button class="btn" onclick="doLogin()">Login</button><button class="btn g" onclick="doCreate()">नया अकाउंट बनाएँ</button><button class="btn o" onclick="doReset()">Forgot Password?</button></div></main>';return}
+  if(!U){a.innerHTML=loginHTML();return}
+  if(roleBusy){a.innerHTML='<main><p class="mu" style="text-align:center;margin-top:60px">लोड हो रहा है…</p></main>';return}
+  if(role==='parent'){a.innerHTML=parentShell();return}
   if(!ready){a.innerHTML='<main><p class="mu" style="text-align:center;margin-top:60px">लोड हो रहा है…</p></main>';return}
   if(!P||!P.schoolName){a.innerHTML=shell('प्रोफ़ाइल पूरी करें','<div class="card"><label>टीचर का नाम</label><input id="pn" value="'+esc((P&&P.teacherName)||U.displayName||'')+'"><label>स्कूल का नाम</label><input id="ps"><label>मोबाइल नंबर</label><input id="pp" type="tel" maxlength="10"><button class="btn" onclick="saveProfile()">Save</button></div>').replace(/<nav>.*<\/nav>/,'');return}
   let h='';
