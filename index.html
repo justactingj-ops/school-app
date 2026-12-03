@@ -63,7 +63,7 @@ const err=e=>toast('त्रुटि: '+(e&&e.message?e.message:e));
 function soft(){const a=document.activeElement;if(a&&(a.tagName==='INPUT'||a.tagName==='SELECT'||a.tagName==='TEXTAREA'))return;render()}
 
 auth.onAuthStateChanged(u=>{
-  unsub.forEach(f=>f());unsub=[];U=u;P=null;rep.data=null;hist.data=null;dayDocs=[];adate=today();students=[];attAll=[];logs=[];ready=false;view='home';
+  unsub.forEach(f=>f());unsub=[];U=u;P=null;rep.data=null;hist.data=null;sms.sel=new Set();smsQ=[];smsH.data=null;dayDocs=[];adate=today();students=[];attAll=[];logs=[];ready=false;view='home';
   if(!u){render();return}
   const D=today(),FP=firebase.firestore.FieldPath.documentId();
   unsub.push(sc().onSnapshot(d=>{P=d.exists?d.data():{};ready=true;soft()},err));
@@ -176,6 +176,55 @@ function openHist(id){profId=id;view='hist';loadHist();scrollTo(0,0)}
 function setHistMonth(v){hist.month=v;loadHist()}
 function printHist(){const s=students.find(z=>z.id===profId);if(!s)return;const L=histList(s),p=L.filter(x=>x.v!=='A').length,a=L.length-p;
   printHTML('<h2>'+esc(P.schoolName)+'</h2><b>उपस्थिति इतिहास — '+esc(s.name)+'</b><div class="mu" style="margin:4px 0 8px">कक्षा '+esc(s.className)+' • रोल '+esc(s.roll)+' • महीना '+esc(hist.month.split('-').reverse().join('-'))+' • उपस्थित: '+p+' • अनुपस्थित: '+a+' • '+pct(p,a)+'</div><table class="t"><tr><th>तारीख</th><th>कक्षा</th><th>स्थिति</th></tr>'+L.map(x=>'<tr><td>'+esc(ddmm(x.date))+'</td><td>'+esc(x.c)+'</td><td>'+(x.v==='A'?'अनुपस्थित':'उपस्थित')+'</td></tr>').join('')+'</table>')}
+const TPL=[
+ {n:'बच्चा स्कूल में अनुपस्थित है',h:'',t:'प्रिय अभिभावक, आपका बच्चा {नाम}, कक्षा {कक्षा}, आज दिनांक {तारीख} को स्कूल में अनुपस्थित है। कृपया ध्यान दें। — {स्कूल}'},
+ {n:'होमवर्क पूरा नहीं हुआ',h:'विषय या होमवर्क',t:'प्रिय अभिभावक, आपके बच्चे {नाम} (कक्षा {कक्षा}) का होमवर्क पूरा नहीं हुआ है: {विवरण}। कृपया ध्यान दें। — {स्कूल}'},
+ {n:'परीक्षा के नंबर',h:'विषय और नंबर',t:'प्रिय अभिभावक, आपके बच्चे {नाम} (कक्षा {कक्षा}) के परीक्षा के नंबर: {विवरण}। — {स्कूल}'},
+ {n:'फीस बाकी है',h:'बाकी रकम',t:'प्रिय अभिभावक, आपके बच्चे {नाम} (कक्षा {कक्षा}) की फीस बाकी है: {विवरण}। कृपया जल्द जमा करें। — {स्कूल}'},
+ {n:'स्कूल में छुट्टी की सूचना',h:'छुट्टी की तारीख और कारण',t:'प्रिय अभिभावक, आपके बच्चे {नाम} (कक्षा {कक्षा}) के स्कूल में छुट्टी रहेगी: {विवरण}। — {स्कूल}'},
+ {n:'स्कूल की ज़रूरी घोषणा',h:'घोषणा',t:'प्रिय अभिभावक, {नाम} (कक्षा {कक्षा}) के संबंध में स्कूल की ज़रूरी घोषणा: {विवरण}। — {स्कूल}'},
+ {n:'पढ़ाई से संबंधित सूचना',h:'सूचना',t:'प्रिय अभिभावक, {नाम} (कक्षा {कक्षा}) की पढ़ाई के बारे में सूचना: {विवरण}। — {स्कूल}'},
+ {n:'अभिभावक को मीटिंग के लिए बुलाना',h:'मीटिंग की तारीख और समय',t:'प्रिय अभिभावक, {नाम} (कक्षा {कक्षा}) के संबंध में आपको स्कूल में मीटिंग के लिए बुलाया जाता है: {विवरण}। कृपया समय पर आएँ। — {स्कूल}'},
+ {n:'बच्चे के अच्छे प्रदर्शन की जानकारी',h:'किस बात की तारीफ़',t:'प्रिय अभिभावक, आपके बच्चे {नाम} (कक्षा {कक्षा}) ने अच्छा प्रदर्शन किया है: {विवरण}। बधाई! — {स्कूल}'}
+];
+const sms={tpl:0,text:TPL[0].t,detail:'',cls:'',sel:new Set()};
+let smsQ=[];
+const smsH={data:null,busy:false};
+function fill(t,st,d){return t.split('{नाम}').join(st.name).split('{कक्षा}').join(st.className).split('{स्कूल}').join(P.schoolName).split('{तारीख}').join(ddmm(today())).split('{विवरण}').join(d||'')}
+function smsHref(phone,body){return 'sms:+91'+phone+'?body='+encodeURIComponent(body)}
+function pickTpl(i){sms.tpl=+i;sms.text=TPL[sms.tpl].t;sms.detail='';render()}
+function setSms(k,v){sms[k]=v}
+function setSmsCls(v){sms.cls=v;const e=$('#reclist');if(e)e.innerHTML=recHTML()}
+function smsPool(){return students.filter(x=>!sms.cls||x.className===sms.cls).sort((x,y)=>String(x.className).localeCompare(String(y.className))||x.roll-y.roll)}
+function recHTML(){const L=smsPool();if(!L.length)return '<p class="mu">कोई बच्चा नहीं</p>';return L.map(x=>'<div class="row"><div style="display:flex;gap:10px;align-items:center;min-width:0">'+avatar(x,40)+'<div style="min-width:0"><b>'+esc(x.name)+'</b><div class="mu">कक्षा '+esc(x.className)+' • रोल '+esc(x.roll)+'</div></div></div><input type="checkbox" style="width:24px;height:24px;flex:none;margin:0;padding:0" '+(sms.sel.has(x.id)?'checked ':'')+'onchange="toggleSel(\''+x.id+'\',this.checked)"></div>').join('')}
+function updSelCount(){const e=$('#selc');if(e)e.textContent=sms.sel.size}
+function toggleSel(id,c){c?sms.sel.add(id):sms.sel.delete(id);updSelCount()}
+function selAll(){smsPool().forEach(x=>sms.sel.add(x.id));const e=$('#reclist');if(e)e.innerHTML=recHTML();updSelCount()}
+function selNone(){sms.sel.clear();const e=$('#reclist');if(e)e.innerHTML=recHTML();updSelCount()}
+function buildQ(){
+  if(!sms.sel.size)return toast('कम से कम एक बच्चा चुनें');
+  if(!sms.text.trim())return toast('संदेश खाली है');
+  if(sms.text.includes('{विवरण}')&&!sms.detail.trim())return toast('"'+TPL[sms.tpl].h+'" भरें');
+  smsQ=students.filter(x=>sms.sel.has(x.id)).sort((x,y)=>String(x.className).localeCompare(String(y.className))||x.roll-y.roll).map(x=>({sid:x.id,body:fill(sms.text,x,sms.detail.trim()),tpl:TPL[sms.tpl].n,hid:null,state:'new'}));
+  view='smsq';render();scrollTo(0,0);
+}
+function openQ(i){
+  const it=smsQ[i],st=students.find(z=>z.id===it.sid);if(!it||!st)return;
+  const col=sc().collection('smsHistory');
+  if(!it.hid){const ref=col.doc();it.hid=ref.id;ref.set({studentId:st.id,name:st.name,className:st.className,phone:st.phone,tpl:it.tpl,body:it.body,createdAt:Date.now(),openedAt:Date.now(),opens:1,sentConfirmed:false}).catch(()=>{})}
+  else{col.doc(it.hid).update({openedAt:Date.now(),opens:firebase.firestore.FieldValue.increment(1)}).catch(()=>{})}
+  if(it.state==='new')it.state='opened';
+  setTimeout(render,400);
+}
+function confirmQ(i){const it=smsQ[i];if(!it||!it.hid)return;it.state='sent';sc().collection('smsHistory').doc(it.hid).update({sentConfirmed:true,confirmedAt:Date.now()}).catch(err);render()}
+function openSmsHist(){
+  view='smshist';smsH.busy=true;smsH.data=null;render();scrollTo(0,0);
+  sc().collection('smsHistory').orderBy('createdAt','desc').limit(50).get().then(sn=>{smsH.data=sn.docs.map(d=>Object.assign({id:d.id},d.data()));smsH.busy=false;render()}).catch(e=>{smsH.busy=false;err(e);render()});
+}
+function confirmHist(id){const r=(smsH.data||[]).find(x=>x.id===id);sc().collection('smsHistory').doc(id).update({sentConfirmed:true,confirmedAt:Date.now()}).catch(err);if(r){r.sentConfirmed=true;r.confirmedAt=Date.now()}render()}
+function confirmBtn(id){const l=logs.find(z=>z.id===today()+'_'+id);return l&&String(l.status).includes('खोला')&&!l.confirmedAt?'<button class="btn o" style="margin:8px 0 0;color:var(--tx)" onclick="confirmAbsent(\''+id+'\')">✓ मैंने SMS भेज दिया</button>':''}
+function confirmAbsent(id){sc().collection('smsLogs').doc(today()+'_'+id).update({status:'भेजा गया (टीचर की पुष्टि)',confirmedAt:Date.now()}).catch(err)}
+const fdt=t=>new Date(t).toLocaleString('hi-IN',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
 function matchQ(s){const t=q.trim().toLowerCase();if(!t)return true;return [s.name,s.fatherName,s.className,s.roll,s.admissionNo,s.phone].some(v=>String(v==null?'':v).toLowerCase().includes(t))}
 function listHTML(){
   const L=students.filter(s=>(!fcls||s.className===fcls)&&matchQ(s)).sort((x,y)=>String(x.className).localeCompare(String(y.className))||x.roll-y.roll);
@@ -215,7 +264,7 @@ function render(){
   let h='';
   if(view==='home'){
     let p=0,ab=0;attAll.forEach(x=>Object.values(x.records).forEach(v=>v==='A'?ab++:p++));
-    h=shell('टीचर्स रजिस्टर','<h3 style="margin:4px 0 12px">स्वागत, '+esc(P.teacherName)+'<div class="mu">'+esc(P.schoolName)+'</div></h3><div class="grid"><button class="tile" style="background:#1746d1" onclick="go(\'students\')"><b>👨‍🎓</b>Students (Register)</button><button class="tile" style="background:#7c3aed" onclick="go(\'att\')"><b>✅</b>Parents (Attendance)</button><button class="tile" style="background:#059669" onclick="go(\'reports\')"><b>📊</b>Reports (रिपोर्ट)</button><button class="tile" style="background:#d97706" onclick="go(\'alerts\')"><b>🔔</b>Parents Alerts</button></div><div class="card" style="margin-top:12px"><b>आज का सारांश ('+today()+')</b><div style="margin-top:8px">✅ उपस्थित: '+p+'<br>❌ अनुपस्थित: '+ab+'<br>कुल: '+(p+ab)+'<br>कुल बच्चे दर्ज: '+students.length+'</div></div>');
+    h=shell('टीचर्स रजिस्टर','<h3 style="margin:4px 0 12px">स्वागत, '+esc(P.teacherName)+'<div class="mu">'+esc(P.schoolName)+'</div></h3><div class="grid"><button class="tile" style="background:#1746d1" onclick="go(\'students\')"><b>👨‍🎓</b>Students (Register)</button><button class="tile" style="background:#7c3aed" onclick="go(\'att\')"><b>✅</b>Parents (Attendance)</button><button class="tile" style="background:#059669" onclick="go(\'reports\')"><b>📊</b>Reports (रिपोर्ट)</button><button class="tile" style="background:#d97706" onclick="go(\'alerts\')"><b>🔔</b>Parents Alerts</button><button class="tile" style="background:#db2777;grid-column:1/-1" onclick="go(\'sms\')"><b>💬</b>SMS संदेश (अभिभावकों को)</button></div><div class="card" style="margin-top:12px"><b>आज का सारांश ('+today()+')</b><div style="margin-top:8px">✅ उपस्थित: '+p+'<br>❌ अनुपस्थित: '+ab+'<br>कुल: '+(p+ab)+'<br>कुल बच्चे दर्ज: '+students.length+'</div></div>');
   }else if(view==='students'){
     const cl=[...new Set(students.map(x=>x.className))].sort();
     h=shell('बच्चे ('+students.length+')','<div class="card"><input id="qs" type="search" placeholder="🔍 नाम, कक्षा, रोल, एडमिशन नंबर या फोन से खोजें" value="'+esc(q)+'" oninput="onQ(this.value)"><select onchange="onF(this.value)"><option value="">सभी कक्षाएँ</option>'+cl.map(c=>'<option'+(c===fcls?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select><button class="btn" onclick="addNew()">➕ नया बच्चा जोड़ें</button></div><div class="card" id="slist">'+listHTML()+'</div>');
@@ -246,6 +295,19 @@ function render(){
       body=L.length?'<div class="card"><div class="mu" style="margin-bottom:6px">उपस्थित: '+p+' • अनुपस्थित: '+a+' • उपस्थिति: '+pct(p,a)+'</div>'+L.map(x=>'<div class="row"><span>'+esc(ddmm(x.date))+' <span class="mu">• कक्षा '+esc(x.c)+'</span></span><b style="color:var(--'+(x.v==='A'?'no':'ok')+')">'+(x.v==='A'?'✗ अनुपस्थित':'✓ उपस्थित')+'</b></div>').join('')+'</div><button class="btn" onclick="printHist()">🖨️ PDF डाउनलोड करें</button>':'<div class="card mu">इस महीने कोई अटेंडेंस दर्ज नहीं मिली।</div>';
     }
     h=shell('उपस्थिति इतिहास','<div class="card" style="display:flex;gap:10px;align-items:center">'+avatar(s,44)+'<div><b>'+esc(s.name)+'</b><div class="mu">कक्षा '+esc(s.className)+' • रोल '+esc(s.roll)+'</div></div></div><div class="card"><label>महीना</label><input type="month" max="'+ym()+'" value="'+esc(hist.month)+'" onchange="setHistMonth(this.value)"></div>'+body+'<button class="btn o" onclick="openProf(\''+s.id+'\')">← प्रोफ़ाइल</button>');
+  }else if(view==='sms'){
+    const cl=[...new Set(students.map(x=>x.className))].sort();
+    const need=sms.text.includes('{विवरण}');
+    h=shell('SMS संदेश','<div class="warn">यहाँ से कोई SMS अपने आप नहीं जाता। हर बच्चे के लिए आपके फोन का मैसेज ऐप खुलेगा, और <b>Send आपको खुद दबाना है</b>।</div><div class="card"><label>संदेश का प्रकार</label><select onchange="pickTpl(this.value)">'+TPL.map((x,i)=>'<option value="'+i+'"'+(i===sms.tpl?' selected':'')+'>'+esc(x.n)+'</option>').join('')+'</select>'+(need?'<label>'+esc(TPL[sms.tpl].h)+' (संदेश में {विवरण} की जगह जुड़ेगा)</label><input value="'+esc(sms.detail)+'" oninput="setSms(\'detail\',this.value)">':'')+'<label>संदेश (आप बदल सकते हैं। {नाम} {कक्षा} {स्कूल} {तारीख} हर बच्चे के हिसाब से अपने आप भर जाएँगे)</label><textarea rows="6" oninput="setSms(\'text\',this.value)">'+esc(sms.text)+'</textarea></div><div class="card"><b>बच्चे चुनें (<span id="selc">'+sms.sel.size+'</span> चुने)</b><label>कक्षा</label><select onchange="setSmsCls(this.value)"><option value="">सभी कक्षाएँ</option>'+cl.map(c=>'<option'+(c===sms.cls?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select><div style="display:flex;gap:8px;margin-bottom:8px"><button class="btn s o" style="color:var(--tx)" onclick="selAll()">सभी चुनें</button><button class="btn s o" style="color:var(--tx)" onclick="selNone()">सब हटाएँ</button></div><div id="reclist">'+recHTML()+'</div></div><button class="btn" onclick="buildQ()">संदेश तैयार करें →</button><button class="btn o" style="color:var(--tx)" onclick="openSmsHist()">📜 SMS रिकॉर्ड</button>');
+  }else if(view==='smsq'){
+    const op=smsQ.filter(x=>x.state!=='new').length,sn=smsQ.filter(x=>x.state==='sent').length;
+    h=shell('SMS भेजें ('+smsQ.length+')','<div class="warn">हर बच्चे के आगे <b>📩 SMS खोलें</b> दबाएँ। मैसेज ऐप में Send दबाने के बाद ऐप में लौटकर <b>✓ मैंने भेज दिया</b> दबाएँ। ऐप को खुद पता नहीं चलता कि SMS गया या नहीं।</div><div class="card mu">SMS ऐप खोला: '+op+' / '+smsQ.length+' • भेजा बताया: '+sn+' / '+smsQ.length+'</div>'+smsQ.map((it,i)=>{const st=students.find(z=>z.id===it.sid);if(!st)return '';
+      const stt=it.state==='sent'?'<span style="color:var(--ok)"><b>✓ टीचर ने भेजा बताया</b></span>':it.state==='opened'?'SMS ऐप खोला गया — भेजना पक्का नहीं':'अभी नहीं खोला';
+      return '<div class="card"><div style="display:flex;gap:10px;align-items:center">'+avatar(st,40)+'<div><b>'+esc(st.name)+'</b><div class="mu">कक्षा '+esc(st.className)+' • '+esc(st.phone)+'</div></div></div><div class="mu" style="white-space:pre-wrap;margin:8px 0">'+esc(it.body)+'</div><div style="margin-bottom:8px">'+stt+'</div><a class="btn" style="display:block;text-align:center;text-decoration:none" href="'+esc(smsHref(st.phone,it.body))+'" onclick="openQ('+i+')">📩 SMS खोलें</a>'+(it.state==='opened'?'<button class="btn o" style="color:var(--tx)" onclick="confirmQ('+i+')">✓ मैंने भेज दिया</button>':'')+'</div>'}).join('')+'<button class="btn o" style="color:var(--tx)" onclick="go(\'sms\')">← संदेश बदलें / बच्चे चुनें</button><button class="btn o" style="color:var(--tx)" onclick="openSmsHist()">📜 SMS रिकॉर्ड</button>');
+  }else if(view==='smshist'){
+    let body='<div class="card mu">लोड हो रहा है…</div>';
+    if(!smsH.busy&&smsH.data){body=smsH.data.length?smsH.data.map(x=>'<div class="card"><b>'+esc(x.name)+'</b> <span class="mu">• कक्षा '+esc(x.className)+'</span><div class="mu">'+esc(x.tpl)+' • '+esc(fdt(x.createdAt))+'</div><div style="margin:8px 0">SMS ऐप खुला: <b>हाँ'+(x.opens>1?' ('+x.opens+' बार)':'')+'</b><br>भेजना: '+(x.sentConfirmed?'<b style="color:var(--ok)">✓ टीचर ने पुष्टि की</b>':'<b>पुष्टि नहीं की गई</b>')+'</div><div class="mu" style="white-space:pre-wrap">'+esc(x.body)+'</div>'+(x.sentConfirmed?'':'<button class="btn o" style="color:var(--tx);margin-top:8px" onclick="confirmHist(\''+x.id+'\')">✓ मैंने भेज दिया</button>')+'</div>').join(''):'<div class="card mu">अभी कोई SMS रिकॉर्ड नहीं।</div>'}
+    h=shell('SMS रिकॉर्ड','<div class="warn">यह रिकॉर्ड बताता है कि SMS ऐप कब खोला गया। "भेजा" तभी माना जाता है जब आप खुद पुष्टि करें। असली डिलीवरी की जाँच ऐप नहीं कर सकता।</div>'+body+'<button class="btn o" style="color:var(--tx)" onclick="go(\'sms\')">← SMS संदेश</button>');
   }else if(view==='att'){
     const cl=[...new Set(students.map(s=>s.className))].sort();
     const list=students.filter(s=>s.className===cls).sort((x,y)=>x.roll-y.roll);
@@ -254,7 +316,7 @@ function render(){
   }else if(view==='alerts'){
     const abs=[];attAll.forEach(x=>Object.entries(x.records).forEach(([id,v])=>{if(v==='A'){const s=students.find(z=>z.id===id);if(s)abs.push(s)}}));
     const st=id=>{const l=logs.find(z=>z.id===today()+'_'+id);return l?l.status:(SMS_ENABLED?'Pending':'अभी नहीं भेजा')};
-    h=shell('Parents Alerts',(SMS_ENABLED?'':'<div class="warn">अपने आप SMS अभी बंद है। हर बच्चे के नीचे "SMS भेजें" दबाने पर आपके फोन का मैसेज ऐप खुलेगा, जिसमें नंबर और संदेश पहले से लिखा होगा। वहाँ <b>Send आपको खुद दबाना है</b>। ऐप को पता नहीं चलता कि SMS गया या नहीं।</div>')+(abs.map(s=>'<div class="card"><b>'+esc(s.name)+'</b> <span class="mu">• कक्षा '+esc(s.className)+'</span><div class="mu">अभिभावक: '+esc(s.fatherName)+' • '+esc(s.phone)+'</div><div style="margin-top:6px">स्थिति: <b>'+esc(st(s.id))+'</b></div><a class="btn" style="display:block;text-align:center;text-decoration:none;margin:10px 0 0" href="'+esc(smsLink(s))+'" onclick="logSms(\''+s.id+'\')">📩 SMS भेजें</a></div>').join('')||'<p class="mu">आज कोई अनुपस्थित बच्चा नहीं</p>'));
+    h=shell('Parents Alerts',(SMS_ENABLED?'':'<div class="warn">अपने आप SMS अभी बंद है। हर बच्चे के नीचे "SMS भेजें" दबाने पर आपके फोन का मैसेज ऐप खुलेगा, जिसमें नंबर और संदेश पहले से लिखा होगा। वहाँ <b>Send आपको खुद दबाना है</b>। ऐप को पता नहीं चलता कि SMS गया या नहीं।</div>')+(abs.map(s=>'<div class="card"><b>'+esc(s.name)+'</b> <span class="mu">• कक्षा '+esc(s.className)+'</span><div class="mu">अभिभावक: '+esc(s.fatherName)+' • '+esc(s.phone)+'</div><div style="margin-top:6px">स्थिति: <b>'+esc(st(s.id))+'</b></div><a class="btn" style="display:block;text-align:center;text-decoration:none;margin:10px 0 0" href="'+esc(smsLink(s))+'" onclick="logSms(\''+s.id+'\')">📩 SMS भेजें</a>'+confirmBtn(s.id)+'</div>').join('')||'<p class="mu">आज कोई अनुपस्थित बच्चा नहीं</p>'));
   }else{
     h=shell('Settings','<div class="card"><b>'+esc(P.teacherName)+'</b><div class="mu">'+esc(P.schoolName)+' • '+esc(P.phone)+'<br>'+esc(U.email||'')+'</div></div><div class="card mu">अपने आप SMS: '+(SMS_ENABLED?'चालू':'बंद')+' • टीचर के फोन से SMS: चालू (Parents टैब)</div><button class="btn g" onclick="logout()">Logout</button>');
   }
